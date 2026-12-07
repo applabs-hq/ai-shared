@@ -1,0 +1,4 @@
+# Files and variables this repo needs that are not in git.
+# One per line: a path relative to the repo root, or env:NAME. up.ps1 stops if any is missing.
+
+apps/pos/.env.test        # test environment bundle; git-ignored, so new worktrees lack it. Run tool/gen-env test, or copy from the main checkout.

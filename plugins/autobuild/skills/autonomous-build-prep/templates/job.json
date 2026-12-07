@@ -1,0 +1,22 @@
+{
+  "name": "example-job",
+  "repo": "C:/path/to/main-repo",
+  "branch": "autobuild/example-job",
+  "extraDirs": [],
+  "kits": [],
+  "readDirs": [],
+  "runbook": "",
+  "permissionMode": "bypassPermissions",
+  "deny": [],
+  "denyCommands": [
+    { "pattern": "\\bgh\\s+pr\\b", "reason": "This job does not open or change pull requests." }
+  ],
+  "limits": {
+    "hours": 8,
+    "budgetUsd": 100,
+    "maxRestarts": 5
+  },
+  "models": {
+    "lead": "claude-fable-5-2"
+  }
+}

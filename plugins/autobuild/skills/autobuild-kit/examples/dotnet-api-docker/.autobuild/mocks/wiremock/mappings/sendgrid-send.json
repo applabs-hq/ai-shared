@@ -1,0 +1,10 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "/v3/mail/send"
+  },
+  "response": {
+    "status": 202,
+    "headers": { "X-Message-Id": "autobuild-{{randomValue length=12 type='ALPHANUMERIC'}}" }
+  }
+}

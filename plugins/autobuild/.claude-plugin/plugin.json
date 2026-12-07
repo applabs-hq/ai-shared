@@ -1,0 +1,7 @@
+{
+  "name": "autobuild",
+  "description": "Long-running autonomous builds from a prepared job folder, run in a visible Claude desktop session: job prep, the lead agent's operating manual, the guard and stop-gate hooks, and the per-repo .autobuild kit (template, examples and setup skill).",
+  "author": {
+    "name": "QJumper"
+  }
+}
