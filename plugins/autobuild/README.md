@@ -12,7 +12,7 @@ done.
 |---|---|
 | `skills/autonomous-build-prep` | Interactive. Works through a job with you until it is ready to hand off, then gives a go or no-go. |
 | `skills/autonomous-build` | The lead agent's operating manual for the run itself. Plus `scenarios.md`, the shared rules for what to decide alone and what to leave for you. |
-| `skills/autobuild-kit` | Interactive. Creates, checks or fixes a repo's `.autobuild/` kit. Holds the kit `template/` and two `examples/`. |
+| `skills/autobuild-kit` | Interactive. Creates, checks or fixes a repo's `.autobuild/` kit. Holds the kit `template/` and three `examples/` (API with Docker, Flutter app on an emulator, web client). |
 | `harness/` | `run.js` (arm, check, launch) and the hooks it installs: `guard.js`, `stop-hook.js`, `session-context.js`, `gate.js`. Tests: `node --test` in this folder. |
 
 ## Install
@@ -62,11 +62,12 @@ commands, so the lead can use any repo without learning it:
 ```
 .autobuild/
   README.md        what it provides, what it needs, ports, test logins, off limits
-  up.ps1           start everything (safe to run twice)
+  up.ps1           start everything this kit owns and wait for it (safe to run twice)
   down.ps1         stop what up started
   reset.ps1        back to the known state: fresh data, seed, cleared mocks
-  health.ps1       exit 0 only when every part answers
+  health.ps1       exit 0 only when every part answers now
   selftest.ps1     reset, up, health, one real flow with evidence, reset
+  copy-local.ps1   copy the git-ignored local files into a new worktree
   evidence.md      how a reviewer proves things here
   local-files.txt  what isn't in git and must exist on the machine
   lib.ps1          shared helpers (same in every kit)
@@ -81,17 +82,20 @@ What a kit provides depends on the repo:
 - **Mobile and tablet apps (POS, kiosk):** build, install and drive the app on an
   emulator on the host, against the API kit. See
   `skills/autobuild-kit/examples/flutter-pos-emulator/`.
-- **Web clients:** a dev server on the host, checked in the browser or with
-  Playwright, against the API kit.
+- **Web clients:** a dev server on the host, signed in through the real sign-in
+  page with Playwright using the API kit's logins. See
+  `skills/autobuild-kit/examples/web-client-dev-server/`.
 
 Docker is used inside a kit where it makes sense (databases, mocks, emulated
 cloud services), not for the whole run. Emulators and .NET Framework apps stay
 on the host.
 
 To make one, open a session in the repo and ask Claude to set up its autobuild
-kit (the `autobuild-kit` skill). Start from the template, look at the closer
+kit (the `autobuild-kit` skill). Start from the template, look at the closest
 example, and finish when a fresh agent can run `selftest.ps1` twice in a row
-from a clean worktree with no help.
+from a clean worktree with no help. The skill states the exact contract each
+command keeps, and the shared settings (`AUTOBUILD_PORT_OFFSET`,
+`AUTOBUILD_API_URL`) that let kits run together.
 
 ### 2. Prep: one folder per job
 
@@ -137,28 +141,36 @@ Then, in the Claude desktop app:
 1. Open a new Code session on the main repo folder itself, with worktree turned
    off. The hooks live in the repo's local settings, which a worktree doesn't
    have, so the run would start with no guard and no stop gate.
-2. Send `/autobuild:autonomous-build <job folder>` as the first message. The
-   first session opened in the repo after arming becomes the lead, so open no
-   other session there first.
-3. Turn on keep-awake. If the machine sleeps or the app closes, the run stops.
+2. Set the session's permission mode to the one in `job.json`
+   (`bypassPermissions`, `auto` or `dontAsk`; any mode that asks for approval
+   would stall the run). Arming also makes it the repo's default.
+3. Send `/autobuild:autonomous-build <job folder>` as the first message. The
+   first new session opened in the repo after arming becomes the lead, so open
+   no other session there first. The run's clock starts now.
+4. Turn on keep-awake. If the machine sleeps or the app closes, the run stops.
    To resume, reopen that same session and tell it to carry on; it picks up from
-   `state/`. A new session is not the lead (the hooks remember the first one),
-   so to switch to a new session, run `--arm` again first.
+   `state/`. A new session, or the same one after `/clear`, is not the lead. To
+   hand over to it, run `--arm` again first: that keeps the run's clock and
+   acceptance baseline. `--arm --fresh` starts the run over.
 
 You can watch the lead and its agents, and type to it. It treats what you type
 as a correction or an answer and keeps going. For notes it should read at its
 next checkpoint, write to `human-notes.md` in the job folder.
 
-When it's over, read `report.md`, then:
+When it's over, read `report.md`, then run the `--disarm` command that `--arm`
+printed. It uses the launcher's copy inside the job folder, so it still works
+after the plugin updates:
 
 ```powershell
-node "<plugin root>/harness/run.js" "<job folder>" --disarm
+node "<job folder>/state/harness/run.js" "<job folder>" --disarm
 ```
 
-`--check` prints what the stop gate currently thinks is unfinished. Running
-`run.js` with no flag is the headless fallback: no visible session, but it
-restarts with a fresh context after a crash or stall and enforces
-`limits.budgetUsd`.
+Disarming removes only what arming added to the repo's local settings, so
+permissions you allowed during the run are kept. `--check` prints what the stop
+gate currently thinks is unfinished. Running `run.js` with no flag is the
+headless fallback: no visible session, but it restarts with a fresh context
+after a crash or stall and enforces `limits.budgetUsd`, `limits.maxRestarts` and
+`models.lead`, which a desktop session ignores.
 
 ## What keeps a run honest
 
@@ -167,18 +179,28 @@ restarts with a fresh context after a crash or stall and enforces
   from the running system. Items proven only against a mock are `passed-mock`.
 - **The stop gate** (`stop-hook.js`, `gate.js`). The lead cannot end its session
   while any acceptance item is open, the final end-to-end review is missing, or
-  there's no report. `acceptance.md` is hashed at arm time, so editing it to get
-  out does not work.
+  there's no report. Evidence must be files under `evidence/`. `acceptance.md`
+  is hashed when the run is first armed, so editing it to get out does not work.
+  If the lead is blocked a dozen times with no change in `state/` or
+  `evidence/`, the gate lets it stop rather than spin.
 - **The guard** (`guard.js`), before every tool call:
   - your files (`acceptance.md`, `calibration.md`, `job.json`, `spec/`,
-    `designs/`) and the hooks themselves are read-only
-  - file edits stay inside the repos and the job folder
-  - `git push` goes only to the job branch, never forced
+    `designs/`), the run's own state files, the hooks, and the repo's Claude
+    settings are read-only
+  - file edits stay inside the repos the run edits and the job folder
+  - `git push` goes only to the job branch, by name: no force, delete, mirror,
+    tags or other refspecs
+  - compose files cannot gain privileged containers or host mounts
   - `denyCommands` in `job.json` are enforced
+  - the tool for asking you questions is blocked: the lead decides or parks
   - no new agents after the deadline
 
-  The hooks run from a copy in `<job>/state/harness/`, so updating this plugin
-  never changes a run in progress.
+  If the guard itself fails (a broken `job.json`, say), it blocks rather than
+  lets things through. The hooks run from a copy in `<job>/state/harness/`, so
+  updating this plugin never changes a run in progress.
+- **Permissions.** Arming writes `job.json`'s `deny` rules (for example
+  `Read(...)` on secret files) and permission mode into the repo's local
+  settings, so a desktop session gets the same rules as a headless one.
 - **Decide or defer.** Every judgement call is logged in `state/decisions.md`.
   Anything expensive to undo is parked in `state/parked.md` with the lead's
   default, for you to answer in the morning.
@@ -188,8 +210,9 @@ Limits to know:
 - **The guard is a guard rail, not a sandbox.** Shell commands can still write
   anywhere. With `bypassPermissions` that matters, so `deny` and `denyCommands`
   in `job.json` should name what this job must not touch.
-- **Docker can reach the whole machine.** If a kit uses it, prep adds rules
-  against mounting host drives and privileged containers.
+- **Docker can reach the whole machine.** The job template's `denyCommands`
+  block host-drive mounts, privileged containers and pruning; keep them in any
+  job whose kits use Docker.
 - **A desktop session has no spend cap.** `limits.budgetUsd` is enforced only
   in a headless run.
 - **A desktop session has no restart after a crash.** Headless runs restart;

@@ -18,7 +18,7 @@ Invoke-SqlFile '/seed/schema.sql' $Database
 Invoke-SqlFile '/seed/seed.sql'   $Database
 
 Wait-Http "$WireMockUrl/__admin/health"
-Invoke-RestMethod -Method Delete -Uri "$WireMockUrl/__admin/requests" | Out-Null
+Invoke-Checked 'clearing the WireMock request log' { Invoke-RestMethod -Method Delete -Uri "$WireMockUrl/__admin/requests" | Out-Null }
 
 if ($apiWasRunning) { Invoke-Kit 'up' }
 Write-Step 'reset'

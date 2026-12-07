@@ -1,0 +1,2 @@
+# Files and variables this repo needs that are not in git: none.
+# The dev build needs no secrets; up.ps1 sets the API URL and sign-in mode.

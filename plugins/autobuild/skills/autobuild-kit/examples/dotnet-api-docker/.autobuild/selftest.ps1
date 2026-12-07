@@ -11,6 +11,7 @@ function Save([string]$Name, $Value) { $Value | ConvertTo-Json -Depth 20 | Set-C
 
 # EXAMPLE endpoints and fields: match them to the real API.
 Write-Step 'flow: manager signs in, lists venues, sends a receipt email'
+Invoke-Checked 'selftest flow' {
 $login = @{ email = 'autobuild.manager@example.test'; password = 'Autobuild-Local-1!' }
 Save '01-login-request.json' (@{ email = $login.email; password = '<seeded, see seed.sql>' })
 $session = Invoke-RestMethod -Method Post -Uri "$ApiUrl/auth/login" -Body ($login | ConvertTo-Json) -ContentType 'application/json'
@@ -27,6 +28,8 @@ $sent = Invoke-RestMethod -Method Post -Uri "$WireMockUrl/__admin/requests/find"
   -Body (@{ method = 'POST'; url = '/v3/mail/send' } | ConvertTo-Json) -ContentType 'application/json'
 Save '04-email-sent-to-mock.json' $sent.requests
 if ($sent.requests.Count -ne 1) { Fail "expected 1 email at the mock, found $($sent.requests.Count)" }
+
+}
 
 @"
 Selftest $(Get-Date -Format s)

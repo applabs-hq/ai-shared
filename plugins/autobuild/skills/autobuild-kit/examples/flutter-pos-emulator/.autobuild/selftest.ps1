@@ -10,6 +10,7 @@ $evidence = Get-EvidenceDir
 
 # EXAMPLE labels: match them to the app's Semantics labels and screen text.
 Write-Step 'flow: staff signs in and reaches the home screen'
+Invoke-Checked 'selftest flow' {
 Find-UiNode 'Sign in' 60 | Out-Null
 Save-Screenshot (Join-Path $evidence '01-sign-in.png')
 
@@ -22,6 +23,7 @@ Invoke-Tap (Find-UiNode 'Sign in')
 Find-UiNode 'AB Test Cafe' 30 | Out-Null
 Save-Screenshot (Join-Path $evidence '02-home.png')
 (Get-UiDump).OuterXml | Set-Content (Join-Path $evidence '03-home-ui.xml')
+}
 
 @"
 Selftest $(Get-Date -Format s), device $Serial, API $ApiUrl

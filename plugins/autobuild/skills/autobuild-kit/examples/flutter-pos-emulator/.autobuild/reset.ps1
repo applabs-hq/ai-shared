@@ -5,7 +5,7 @@
 
 if (-not (Test-Booted)) { Write-Step "reset: $Serial is not running, nothing to clear"; exit 0 }
 # adb shell output can end lines with a carriage return, so trim before comparing.
-$installed = @(adb -s $Serial shell pm list packages $Package 2>$null) | ForEach-Object { "$_".Trim() }
+$installed = @((Test-Adb @('shell', 'pm', 'list', 'packages', $Package)).Output -split "`n" | ForEach-Object { $_.Trim() })
 if ($installed -contains "package:$Package") {
   Invoke-Adb @('shell', 'pm', 'clear', $Package) | Out-Null
   Write-Step "reset: cleared $Package data"

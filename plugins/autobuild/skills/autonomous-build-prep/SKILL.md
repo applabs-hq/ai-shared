@@ -123,7 +123,11 @@ user would want each handled. Record them with the reason.
 ### 6. Prove the kits
 
 Do not take a kit on trust. Every repo in `repo`, `extraDirs` and `kits` must
-have a working `.autobuild/` kit on the job branch.
+have a working `.autobuild/` kit: on the job branch for the repos the run edits,
+and on whatever branch the run should verify against for the `kits` repos (the
+run never changes those). The dry run prints each `kits` repo's branch and
+commit; confirm with the user that it is the version they mean, with no
+uncommitted changes.
 
 - A repo with no kit: stop and say that making one, with the `autobuild-kit`
   skill, is the next task. The job is not ready without it.
@@ -135,7 +139,12 @@ have a working `.autobuild/` kit on the job branch.
 - Check each kit's `local-files.txt` against this machine and the job's
   worktrees. A git-ignored file that exists in the main checkout but not in a
   fresh worktree is the classic failure: it cost one earlier run most of an
-  app's tests.
+  app's tests. Prove the fix: have the agent create a scratch worktree, run its
+  `copy-local.ps1 -From <main checkout>`, then `selftest.ps1` there, then remove
+  the worktree. A file `local-files.txt` does not list will show up here.
+- Check each kit's `docker-compose.yml`, if it has one, for `privileged`, host
+  networking, the Docker socket and absolute host paths in volumes. The run's
+  guard refuses edits that add them, but it cannot see what is already there.
 - If the job needs glue the kits don't cover (how two stacks are joined for this
   job only), write it as a job runbook and set `runbook` in `job.json`. Prove
   that too.
@@ -157,14 +166,22 @@ Confirm each of these and report what you found, not just that you checked:
   run will have (look at env files, config, and credential helpers; report
   locations, never values). Add `Read(...)` rules to `deny` and patterns to
   `denyCommands` in `job.json` for the ones that exist.
-- the permission mode in `job.json` is one the user has chosen knowingly. With
-  `bypassPermissions` the guard still blocks file edits outside the repos and
-  job folder, and pushes to other branches, but shell commands are not
-  contained, so say that plainly.
+- the permission mode in `job.json` is one the user has chosen knowingly. It
+  must be one that never stops for approval: `bypassPermissions`, `auto` or
+  `dontAsk` (the launcher refuses the others, since the run would stall on its
+  first prompt). With `bypassPermissions` the guard still blocks file edits
+  outside the repos and job folder, and pushes to other branches, but shell
+  commands are not contained, so say that plainly. `auto` asks a classifier
+  about each action and may refuse some things a kit needs; `dontAsk` refuses
+  anything not already allowed. In the desktop app the user also picks the mode
+  for the session, and `bypassPermissions` may first need allowing in the app's
+  Code settings.
+- the `deny` rules (for example `Read(...)` on secret files) and `denyCommands`
+  in `job.json` are in place. Arming applies both to the desktop session.
 - if any kit uses Docker, `denyCommands` blocks the commands that reach past
-  it: mounting a host drive (`-v C:\`, `-v /c/`, `--mount ... source=C:`),
-  `--privileged`, and `docker system prune` or removing containers and volumes
-  the kit did not create. Docker can reach the whole machine.
+  it. The job template ships rules for mounting a host drive, `--privileged`,
+  and pruning or removing containers and volumes; keep them. Docker can reach
+  the whole machine.
 - anything the run could reach that it shouldn't touch is named in
   `calibration.md`
 
@@ -172,8 +189,10 @@ Confirm each of these and report what you found, not just that you checked:
 
 Agree a wall-clock limit and write it into `job.json`. Explain that when it is
 reached the lead stops starting new work, leaves the build working, and writes
-its report. A spend limit (`budgetUsd`) is enforced only in a headless run; in a
-desktop session it is a note, so say so if the user sets one.
+its report. In a desktop run the clock starts when the lead session starts, not
+when the job is armed. A spend limit (`budgetUsd`), `maxRestarts` and
+`models.lead` apply only to a headless run; in a desktop session they are
+notes, so say so if the user sets them.
 
 ### 9. Verdict
 
@@ -183,17 +202,27 @@ Give a clear go or no-go.
   `node "<plugin root>/harness/run.js" "<job folder>" --dry-run`, and fix
   anything it reports. Then give the user the launch steps, with `<plugin root>`
   written out as the full path of the installed plugin:
-  1. `node "<plugin root>/harness/run.js" "<job folder>" --arm`
+  1. `node "<plugin root>/harness/run.js" "<job folder>" --arm`. It prints the
+     rest of these steps, and the `--check` and `--disarm` commands to use
+     later. Those point at a copy of the launcher inside the job folder, so they
+     keep working after the plugin updates.
   2. In the Claude desktop app, open a new Code session on the main repo folder
      itself, with worktree off. A worktree does not get the hooks.
-  3. Send `/autobuild:autonomous-build <job folder>` as the first message. The
-     first session opened in the repo after arming becomes the lead, so open no
-     other session there first.
-  4. Turn on keep-awake. If the machine sleeps or the app closes, the run stops
-     and nothing restarts it.
-  5. When the job is over, `node "<plugin root>/harness/run.js" "<job folder>" --disarm`.
+  3. Set the session's permission mode to the one in `job.json`.
+  4. Send `/autobuild:autonomous-build <job folder>` as the first message. The
+     first new session opened in the repo after arming becomes the lead, so open
+     no other session there first. The clock starts now.
+  5. Turn on keep-awake. If the machine sleeps or the app closes, the run stops
+     and nothing restarts it. To carry on, reopen that same session and tell it
+     to continue.
+  6. When the job is over, run the printed `--disarm` command.
 
-  Say when the run will end at the latest and that the report will be at
+  To move the run to a new session (the old one crashed, or was cleared with
+  `/clear`, which makes it a new session the hooks do not know), run `--arm`
+  again: it keeps the run's clock and acceptance baseline and lets the next new
+  session take over as lead. `--arm --fresh` starts the run over.
+
+  Say how long the run may take and that the report will be at
   `<job folder>/report.md`. If the user wants it unattended with automatic
   restarts and a hard spend cap instead, the headless launch is the same command
   with no flag.
@@ -206,8 +235,12 @@ Do not arm or launch the run yourself unless the user tells you to.
 When the user comes back with a finished run, help them close the loop:
 
 - go through `report.md`, the parked questions, and the flagged decisions
-- for any call the user disagrees with, add a scenario with its reason to the
-  global scenarios file, so the next run gets it right
+- for any call the user disagrees with, write a scenario with its reason. If it
+  is specific to this kind of job, it goes in the next job's `calibration.md`.
+  If it should hold for every run, it goes in `scenarios.md` in the ai-shared
+  repo (`plugins/autobuild/skills/autonomous-build/scenarios.md`) through a
+  pull request. Never edit the installed plugin's copy: the next update
+  replaces it, and nobody else gets it.
 - review any changes the run made to a kit, and note anything a kit got wrong
   so it is fixed in that repo
-- run `--disarm` if the job was armed
+- run the `--disarm` command `--arm` printed, if the job was armed

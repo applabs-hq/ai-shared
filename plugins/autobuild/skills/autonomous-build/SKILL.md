@@ -47,26 +47,44 @@ and every `kits` entry in `job.json`. Each kit has:
 
 | File | What it gives you |
 |---|---|
-| `README.md` | What the repo provides, its ports and URLs, test logins by name, what it needs from other kits, whether two stacks can run at once |
+| `README.md` | What the repo provides, its ports and URLs, test logins by name, what it needs from other kits, whether it is single instance |
 | `up`, `down`, `reset`, `health`, `selftest` (`.ps1`) | The same commands in every repo. Use them; do not start things by hand. |
+| `copy-local.ps1 -From <checkout>` | Copies the repo's git-ignored local files into a new worktree |
 | `evidence.md` | How a reviewer captures proof in this repo |
 | `local-files.txt` | Files and variables that are not in git and must exist on this machine |
 
-Bring stacks up in the order their READMEs give (a client's kit names the kits
-it needs). If `job.json` also names a `runbook`, it covers what is specific to
-this job, such as how two repos' stacks are joined, and wins where it
-disagrees with a kit. Do not improvise the environment.
+Run them with `powershell -NoProfile -File <repo>/.autobuild/<command>.ps1`.
 
-A kit is part of its repo, on the job branch. You may fix a broken kit, but
-each change to one is a flagged decision (outcome 2): other jobs and people use
-it. Never make `selftest` or `health` pass by checking less.
+**You own the shared environment.** Only you (or one agent you name for it)
+run `up`, `reset` and `down` on the `kits` repos (the ones the run only starts,
+such as the API) and on any kit whose README says single instance (such as an
+emulator). Do it in the order the READMEs give: dependencies first (the API kit
+before a client kit) for `up` and `reset`, the reverse for `down`. Builders and
+reviewers use that stack; they do not start, reset or stop it. Tell each agent
+this in its brief, and tell it which stack to use. Before the final review,
+reset every kit, dependencies first.
 
-A harness enforces some of this. The user's files are write-protected, edits
-outside the repo and job folder are refused, and the session cannot end while
-acceptance items are open. When a hook refuses something, it is telling you a
-rule, not presenting an obstacle: do not look for another route to the same end.
-Do not use the tool for asking the user questions; it may not be available, and
-where it is, it would hold the run until someone answers.
+**Ports for parallel work.** A kit whose README says it is not single instance
+can run one stack per worktree. Give each worktree that needs its own stack a
+different `AUTOBUILD_PORT_OFFSET` (100, 200, ...), and set `AUTOBUILD_API_URL`
+to the API stack it should use. Record the assignments in `state/plan.md`.
+
+If `job.json` also names a `runbook`, it covers what is specific to this job,
+such as how two repos' stacks are joined, and wins where it disagrees with a
+kit. Do not improvise the environment.
+
+A kit is part of its repo. In a repo the run edits (`repo`, `extraDirs`) you may
+fix a broken kit, but each change to one is a flagged decision (outcome 2):
+other jobs and people use it. A `kits` repo is read-only to the run: if its kit
+is broken, that is an environment failure (see "When work is stuck"), not
+something to fix. Never make `selftest` or `health` pass by checking less.
+
+A harness enforces some of this. The user's files and the run's own state files
+are write-protected, edits outside the repos and job folder are refused, pushes
+go only to the job branch, and the session cannot end while acceptance items are
+open. When a hook refuses something, it is telling you a rule, not presenting an
+obstacle: do not look for another route to the same end. The tool for asking the
+user questions is blocked: decide, or park the question.
 
 If the job folder has a `human-notes.md`, the user writes to you there. Read it
 when you start or resume, and each time you finish a piece of work.
@@ -75,11 +93,17 @@ when you start or resume, and each time you finish a piece of work.
 
 1. Read `acceptance.md`, `calibration.md`, the scenarios file next to this
    skill, and the `README.md` of each kit.
-2. If `state/` has content, you are resuming after a restart or a context
-   compaction. Read `state/` and continue from it. Do not re-plan from scratch and
-   do not redo work that `status.json` shows as passed.
+2. If `state/plan.md` or `state/status.json` exists, you are resuming after a
+   restart, a context compaction or a new session. Read `state/` and continue
+   from it. Do not re-plan from scratch and do not redo work that `status.json`
+   shows as passed. (Other files in `state/`, such as `run.json` and `harness/`,
+   are written when the job is armed and do not mean the run has started.) The
+   session's opening context says which case this is.
 3. Otherwise, have an agent read the spec and designs in full and return a
-   structured summary, then write `state/plan.md`.
+   structured summary, then write `state/plan.md` and an initial
+   `state/status.json` with every acceptance item `pending`.
+4. Bring up the shared environment with the kits and run each kit's `health`.
+   If a `selftest` or `health` fails, that is the first thing to fix.
 
 Treat your own context as disposable. Anything you would need after losing it
 belongs in `state/`, written at the moment you learn or decide it, not at the end.
@@ -134,8 +158,15 @@ piece passes review. Do not use the built-in worktree isolation option for
 agents: it branches from the repo's default branch, not the job branch, so the
 agent would not see the work so far.
 
+A new worktree has none of the repo's git-ignored local files (environment
+bundles, generated config, `.autobuild/local.env`), and without them builds and
+checks fail in confusing ways. Straight after `git worktree add`, run that
+worktree's `.autobuild/copy-local.ps1 -From <the repo's main checkout>`. It
+copies them without showing their contents, and fails if any is missing.
+
 Anything that uses the running environment (backend, API, device, test data) runs
-one at a time unless the kit's README says isolated instances are supported.
+one at a time unless the kit's README says it is not single instance and you
+have given the worktree its own port offset.
 
 In a visible session your agents show in the app as they run. Give each one a
 short, specific description (for example "build A-07 refund dialog", "review
@@ -189,8 +220,10 @@ and keep the ids identical to the headings in `acceptance.md`:
 }
 ```
 
-A passed item with no files in its evidence folder does not count, and neither
-does a parked item with no entry naming it in `state/parked.md`.
+`evidence` is a path relative to the job folder, under `evidence/`: a folder, a
+file, or a list of either. A passed item whose evidence is missing, empty or
+outside `evidence/` does not count, and neither does a parked item with no entry
+naming it in `state/parked.md`.
 
 ## Decide or defer
 
@@ -239,8 +272,12 @@ P-03 Question: <what the user must answer>
   the goal and a summary of what failed, and ask for a different approach.
 - A third failure: park the item with what was tried, and move on.
 - If the environment itself is broken (a kit's `selftest` fails, or the runbook
-  no longer works), fixing that comes before all other work. If it cannot be fixed, say so at the top of the
-  report and continue with whatever can be built and checked without it.
+  no longer works), fixing that comes before all other work. First run the kit's
+  `down` then `up` again: kits start Docker Desktop themselves if it has stopped,
+  and say what is missing when a tool is not installed. If it still fails and the
+  fault is in a repo the run edits, fix the kit (a flagged decision). If it
+  cannot be fixed, or the broken kit is in a `kits` repo, say so at the top of
+  the report and continue with whatever can be built and checked without it.
 - Never make a check pass by weakening the check: no deleting or loosening tests,
   no special-casing test inputs, no marking things passed to get unstuck.
 
@@ -262,10 +299,16 @@ You are finished when all of these are true:
 - the final end-to-end review has run and its findings are fixed or listed
 - `report.md` is written
 
-A time limit also ends the run. The deadline is in `state/run.json`. When it is
-about thirty minutes away, stop starting new work, leave the build in a working
-state, and write the report. After the deadline no new agents can be started.
-In a headless run the session is also stopped outright thirty minutes later.
+A time limit also ends the run. The deadline is in `state/run.json`, and the
+session's opening context states it; in a desktop run the clock starts when the
+lead session starts. When it is about thirty minutes away, stop starting new
+work, leave the build in a working state, and write the report. After the
+deadline no new agents can be started. In a headless run the session is also
+stopped outright thirty minutes later.
+
+If the stop gate blocks you many times in a row while nothing in `state/` or
+`evidence/` changes, it lets the session end so a stuck run does not spin. Do
+not count on that: when an item cannot be finished, park it.
 
 ## The report
 

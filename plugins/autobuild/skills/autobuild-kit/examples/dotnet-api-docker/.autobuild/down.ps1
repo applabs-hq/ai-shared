@@ -3,6 +3,6 @@
 . "$PSScriptRoot/config.ps1"
 
 Stop-Background 'api'
-docker info *> $null
-if ($LASTEXITCODE -eq 0) { Invoke-Compose @('stop') }
+# Docker not running means the containers are already stopped.
+if ((Invoke-Native 'docker' @('info')).Code -eq 0) { Invoke-Compose @('stop') }
 Write-Step 'down'
