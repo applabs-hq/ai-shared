@@ -1,0 +1,30 @@
+# Local-only dependencies for the API. Started by up.ps1 as Docker project
+# "autobuild-api" (plus the port offset, if any). Nothing here reaches the internet.
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      # Throwaway password for a local container. Not a secret; never reuse it.
+      MSSQL_SA_PASSWORD: "Autobuild_Local_1"
+    ports:
+      - "${SQL_PORT:-14330}:1433"
+    volumes:
+      - sql-data:/var/opt/mssql
+      - ./seed:/seed:ro
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  wiremock:
+    image: wiremock/wiremock:3.9.1
+    command: ["--global-response-templating", "--verbose"]
+    ports:
+      - "${WIREMOCK_PORT:-8089}:8080"
+    volumes:
+      - ./mocks/wiremock:/home/wiremock:ro
+
+volumes:
+  sql-data:

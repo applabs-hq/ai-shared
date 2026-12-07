@@ -1,0 +1,14 @@
+{
+  "name": "qjumper-ai",
+  "owner": {
+    "name": "QJumper"
+  },
+  "description": "QJumper's shared Claude Code plugins.",
+  "plugins": [
+    {
+      "name": "autobuild",
+      "source": "./plugins/autobuild",
+      "description": "Hours-long autonomous builds from a prepared job folder, in a visible desktop session with guard and stop-gate hooks. Includes the per-repo .autobuild kit template, examples and setup skill."
+    }
+  ]
+}

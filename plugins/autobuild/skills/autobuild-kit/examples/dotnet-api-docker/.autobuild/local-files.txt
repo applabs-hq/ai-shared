@@ -1,0 +1,5 @@
+# Files and variables this repo needs that are not in git.
+# One per line: a path relative to the repo root, or env:NAME. up.ps1 stops if any is missing.
+#
+# None for this kit: the database and mocks are local, and the only password is a
+# throwaway one for the local container.

@@ -1,0 +1,24 @@
+{
+  "mappings": [
+    {
+      "priority": 1,
+      "request": {
+        "method": "POST",
+        "url": "/payments/charges",
+        "bodyPatterns": [{ "matchesJsonPath": "$[?(@.amount == 9999)]" }]
+      },
+      "response": {
+        "status": 402,
+        "jsonBody": { "status": "declined", "reason": "insufficient_funds" }
+      }
+    },
+    {
+      "priority": 5,
+      "request": { "method": "POST", "url": "/payments/charges" },
+      "response": {
+        "status": 200,
+        "jsonBody": { "status": "approved", "id": "ch_autobuild_{{randomValue length=10 type='ALPHANUMERIC'}}" }
+      }
+    }
+  ]
+}
