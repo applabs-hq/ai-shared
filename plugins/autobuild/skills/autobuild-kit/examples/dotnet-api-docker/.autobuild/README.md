@@ -36,16 +36,20 @@ Start order: this kit has no dependencies. Client kits start after it.
 
 ## Commands
 
-`pwsh -File .autobuild/<command>.ps1`. Each exits 0 on success or non-zero with
-a one-line reason. Each is safe to run twice.
+`powershell -NoProfile -File .autobuild/<command>.ps1`. Each exits 0 on success
+or non-zero with a one-line reason. Each is safe to run twice.
 
 | Command | Does |
 |---|---|
 | `up.ps1` | Starts SQL Server and WireMock in Docker, creates the database if missing, starts the API, waits for `/health`. |
 | `down.ps1` | Stops the API and the containers. Keeps the database volume. |
 | `reset.ps1` | Drops and recreates the `autobuild` database, applies the schema and seed, clears WireMock's request log. Restarts the API if it was running. |
-| `health.ps1` | API `/health`, a `SELECT 1` against the database, WireMock's health. |
-| `selftest.ps1` | reset, up, health, then signs in as the seeded manager, reads the venue list, triggers a receipt email and confirms WireMock received it. |
+| `health.ps1` | API `/health`, a `SELECT 1` against the database, WireMock's health. Checks once. |
+| `selftest.ps1` | reset, up, health, then signs in as the seeded manager, reads the venue list, triggers a receipt email and confirms WireMock received it. Ends with the stack up and freshly seeded. |
+| `copy-local.ps1 -From <checkout>` | Copies the local files from another checkout into a new worktree. This kit has none today, so it only checks. |
+
+Client kits find this API through `AUTOBUILD_API_URL`; its default,
+`http://localhost:5080` plus the port offset, matches this kit.
 
 ## Test data and logins
 
@@ -60,7 +64,7 @@ Client kits use these logins by name.
 
 ## Running two at once
 
-Supported. Set `AUTOBUILD_PORT_OFFSET` (for example `100`) before every command;
+Single instance: no. Set `AUTOBUILD_PORT_OFFSET` (for example `100`) before every command;
 all ports move by that much and the Docker project name gets the offset as a
 suffix, so the two stacks have separate containers and databases.
 

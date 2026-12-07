@@ -4,33 +4,33 @@ $Package    = 'nz.example.pos.next'
 $AppDir     = Join-Path $RepoRoot 'apps/pos'
 $Apk        = Join-Path $AppDir 'build/app/outputs/flutter-apk/app-debug.apk'
 $Avd        = 'autobuild_pos_tablet'
-$EmuPort    = 5560
+# Emulator console ports are even numbers; the offset moves this kit to its own.
+$EmuPort    = 5560 + 2 * [int][math]::Floor((Get-PortOffset) / 100)
 $Serial     = if ($env:AUTOBUILD_ANDROID_SERIAL) { $env:AUTOBUILD_ANDROID_SERIAL } else { "emulator-$EmuPort" }
-$ApiUrl     = if ($env:API_URL) { $env:API_URL } else { 'http://localhost:5080' }
+$ApiUrl     = Get-ApiUrl 5080
 # The emulator reaches the host's localhost as 10.0.2.2.
 $ApiUrlForApp = $ApiUrl -replace '//(localhost|127\.0\.0\.1)', '//10.0.2.2'
 
 function Invoke-Adb([string[]]$Arguments) {
-  $out = adb -s $Serial @Arguments 2>&1
-  if ($LASTEXITCODE -ne 0) { Fail "adb $($Arguments -join ' ') failed: $out" }
-  return $out
+  return Invoke-NativeOrFail 'adb' (@('-s', $Serial) + $Arguments)
 }
+# For checks that may fail without stopping the script.
+function Test-Adb([string[]]$Arguments) { return Invoke-Native 'adb' (@('-s', $Serial) + $Arguments) }
 
 function Invoke-Flutter([string[]]$Arguments) {
   Push-Location $AppDir
   try {
-    if (Get-Command 'fvm' -ErrorAction SilentlyContinue) { fvm flutter @Arguments } else { flutter @Arguments }
-    if ($LASTEXITCODE -ne 0) { Fail "flutter $($Arguments -join ' ') failed" }
+    if (Get-Command 'fvm' -ErrorAction SilentlyContinue) { Invoke-NativeOrFail 'fvm' (@('flutter') + $Arguments) | Out-Null }
+    else { Invoke-NativeOrFail 'flutter' $Arguments | Out-Null }
   } finally { Pop-Location }
 }
 
 function Test-Booted {
-  $state = "$(adb -s $Serial get-state 2>$null)".Trim()
-  if ($state -ne 'device') { return $false }
-  return ((adb -s $Serial shell getprop sys.boot_completed 2>$null) -match '1')
+  if ((Test-Adb @('get-state')).Output -ne 'device') { return $false }
+  return ((Test-Adb @('shell', 'getprop', 'sys.boot_completed')).Output -match '1')
 }
 
-function Test-AppRunning { return [bool]((adb -s $Serial shell pidof $Package 2>$null) -match '\d') }
+function Test-AppRunning { return [bool]((Test-Adb @('shell', 'pidof', $Package)).Output -match '\d') }
 
 # UI automation through uiautomator. Flutter widgets show up through their
 # Semantics labels (content-desc) and text, so give key widgets labels.

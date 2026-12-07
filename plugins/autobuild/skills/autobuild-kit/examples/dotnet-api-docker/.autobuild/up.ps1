@@ -12,9 +12,8 @@ Wait-SqlHealthy
 Wait-Http "$WireMockUrl/__admin/health"
 
 # First run on this machine: no database yet, so build it.
-$exists = docker compose -f $ComposeFile -p $ComposeProject exec -T sql `
-  /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P $SqlPassword -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name = '$Database'"
-if (($exists | Out-String).Trim() -ne '1') {
+$exists = Invoke-Sql "SELECT COUNT(*) FROM sys.databases WHERE name = '$Database'"
+if ($exists.Trim() -ne '1') {
   Write-Step 'no database yet: running reset'
   Invoke-Kit 'reset'
 }

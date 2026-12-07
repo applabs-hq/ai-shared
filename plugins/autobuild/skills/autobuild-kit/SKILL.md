@@ -17,16 +17,17 @@ so it is shared with the team and with every future job: build it to last.
 
 Every kit has the same shape, so the lead agent can use any repo without
 learning it first. The template is in `template/.autobuild/` next to this skill;
-two filled-in examples are in `examples/`.
+three filled-in examples are in `examples/`.
 
 | File | Must |
 |---|---|
-| `README.md` | Say what the repo provides (URLs, ports), what it needs and from where, start order with other kits, test logins by name, whether two stacks can run at once, what is off limits, known gaps |
-| `up.ps1` | Start everything. Already up is fine. Print the URLs at the end. |
-| `down.ps1` | Stop what `up` started, and nothing else. Keep data. |
-| `reset.ps1` | Return to the known state: fresh data, seed, cleared mocks and app data. Touch only what the kit owns. |
-| `health.ps1` | Exit 0 only when every part answers. |
-| `selftest.ps1` | reset, up, health, one real flow with evidence, reset. |
+| `README.md` | Say what the repo provides (URLs, ports), what it needs and from where, start order with other kits, test logins by name, whether it is single instance, what is off limits, known gaps |
+| `up.ps1` | Start everything this kit owns and wait until it answers. Already up is fine. Never start another kit: check its health URL and fail with "start the X kit first". Print the URLs at the end. |
+| `down.ps1` | Stop what `up` started, and nothing else. Keep data. Not running is fine. |
+| `reset.ps1` | Put this kit's data back to the known state: fresh data and seed, cleared mocks and app data. Start the data services it needs (database, mock server) and leave them running; restart the app only if it was running. Touch only what the kit owns. |
+| `health.ps1` | Exit 0 only when every part answers now. Check once, within 15 seconds; never wait for startup, never change anything. |
+| `selftest.ps1` | reset, up, health, one real flow with evidence, reset. End with the stack up and the data in the known state. |
+| `copy-local.ps1` | Copied unchanged from the template. Copies `local-files.txt` entries and `local.env` into a new worktree. |
 | `evidence.md` | How a reviewer proves things in this repo, and what looks like proof but isn't |
 | `local-files.txt` | Every file or variable needed that is not in git, and where a person gets it |
 | `lib.ps1` | The shared helpers, copied unchanged from the template |
@@ -35,15 +36,34 @@ two filled-in examples are in `examples/`.
 
 Rules every script follows:
 
-- PowerShell that runs in both Windows PowerShell 5.1 and PowerShell 7.
+- PowerShell that runs in both Windows PowerShell 5.1 and PowerShell 7. Run
+  native programs (docker, adb, git, npm) through `Invoke-Native` or
+  `Invoke-NativeOrFail` from `lib.ps1`, never with `2>` or `*>` redirects: in
+  5.1 a redirected error from a program stops the script with a stack trace.
 - Exit 0 on success; otherwise exit non-zero with one line on stderr that says
-  what failed and what to do (`Fail` in `lib.ps1`). An agent reads that line,
-  not a stack trace.
+  what failed and what to do (`Fail` in `lib.ps1`). Wrap calls that can throw
+  (`Invoke-RestMethod`, .NET methods) in `Invoke-Checked`. An agent reads that
+  line, not a stack trace.
 - Safe to run twice. Agents retry.
 - Configure the app by environment variables or settings passed in, never by
   editing app code or tracked config files.
 - Name every device, container project and database the kit owns, and touch
   nothing else.
+
+Shared settings every kit honours:
+
+| Variable | Meaning |
+|---|---|
+| `AUTOBUILD_PORT_OFFSET` | Added to every port (`Get-Port`). Docker project names and emulator ports move with it, so two stacks never collide. |
+| `AUTOBUILD_API_URL` | Where a client kit finds the API (`Get-ApiUrl`). Default: the API kit's documented URL, moved by the offset. |
+| `AUTOBUILD_EVIDENCE_DIR` | Where `selftest` and reviewers save proof (`Get-EvidenceDir`). |
+| `AUTOBUILD_ANDROID_SERIAL` | Use this device instead of the kit's own emulator. |
+
+Single instance: a kit that cannot run twice on one machine (one emulator, a
+fixed port the app cannot move) says so in its README, takes
+`Enter-MachineLock` in `up` and releases it in `down`. During a run the lead
+alone starts, resets and stops single-instance kits and the run-only (`kits`)
+repos; builders and reviewers use what is running.
 
 ## Steps
 
@@ -78,7 +98,8 @@ Use Docker where it makes sense, not everywhere:
 | The repo's own .NET 8 / Node app | On the host | Rebuilt constantly during a run; faster, and errors are easier to read |
 | .NET Framework apps | On the host | Need Windows containers, which cannot run beside Linux ones |
 | Android or tablet apps | Emulator on the host | Emulators need virtualisation Docker Desktop on Windows can't give a container |
-| Web clients | Dev server on the host, checked with Playwright or the browser | |
+| Web clients | Dev server on the host, checked with Playwright | Reviewers can also use the desktop app's built-in browser |
+| Sign-in through an outside identity provider | The app's own test sign-in in dev builds, or a mock OpenID Connect provider in Docker | Never a real account or a real provider's page. See the web example's README |
 | Real-time services with no local version (Ably) | Dev account with a key in `local.env`, or a fake at the boundary | |
 | Card terminals, printers, device-only SDKs | Simulator or fake at the boundary | Items checked this way are `passed-mock` |
 | Another of our repos (a client needs the API) | That repo's own kit | Never copy another repo's setup; name its kit in the README and check its health URL in `up` |
@@ -86,12 +107,20 @@ Use Docker where it makes sense, not everywhere:
 ### 3. Write the kit
 
 Copy `template/.autobuild/` into the repo root and fill it in. Look at the
-closer of the two examples first:
+closest example first:
 
 - `examples/dotnet-api-docker/`: an API with SQL Server and WireMock in Docker
   and the API on the host. Owns the seed data and test logins.
 - `examples/flutter-pos-emulator/`: a Flutter Android app on an emulator against
-  the API kit. No Docker; drives the UI with adb and uiautomator.
+  the API kit. No Docker; drives the UI with adb and uiautomator. Single
+  instance per emulator.
+- `examples/web-client-dev-server/`: a React (Vite) app on a dev server against
+  the API kit, signed in through the real sign-in page with Playwright using the
+  API kit's seeded logins. Covers outside identity providers.
+
+Pick the default ports so kits that run together never clash, and write them in
+the README. The examples use 5080 (API), 14330 (SQL), 8089 (WireMock), 5173
+(web) and emulator 5560.
 
 Test data:
 
@@ -121,8 +150,12 @@ path to the kit and this instruction: run `selftest.ps1` from a clean state,
 then run it again (it must pass twice in a row), then run `down.ps1`. Have it
 report every place it had to guess or fix something by hand.
 
-Then do it once more from a fresh `git worktree` of the branch, so anything that
-depends on a git-ignored file shows up now and not during a run.
+Then do it once more from a fresh `git worktree` of the branch: run
+`copy-local.ps1 -From <main checkout>` there first, then `selftest.ps1`. Anything
+that depends on a git-ignored file that `local-files.txt` does not list shows up
+now and not during a run. If the kit uses Docker, also check `docker-compose.yml`
+mounts only folders inside the repo and adds nothing privileged: a run's guard
+refuses edits that add them.
 
 Fix the kit with the user until both pass without help.
 

@@ -9,7 +9,18 @@
   "permissionMode": "bypassPermissions",
   "deny": [],
   "denyCommands": [
-    { "pattern": "\\bgh\\s+pr\\b", "reason": "This job does not open or change pull requests." }
+    {
+      "pattern": "\\bgh\\s+pr\\b",
+      "reason": "This job does not open or change pull requests."
+    },
+    {
+      "pattern": "docker\\s+(run|create|compose\\s+run)\\b[^|;&]*(--privileged|--pid[= ]host|--network[= ]host|docker\\.sock|(-v|--volume)[= ]?\\s*[\"']?([A-Za-z]:|/[a-z]/|/mnt/|~)|--mount\\s+\\S*source=[\"']?([A-Za-z]:|/))",
+      "reason": "Containers in this job may not be privileged, use host networking, or mount host folders. Use the kit's compose file, which mounts only folders inside the repo."
+    },
+    {
+      "pattern": "docker\\s+((system|container|volume|image|network|builder)\\s+prune|(rm|rmi)\\b|(volume|container|image|network)\\s+rm\\b)",
+      "reason": "Only the kit's own scripts remove containers or volumes (down.ps1, reset.ps1). Never prune or remove Docker objects directly."
+    }
   ],
   "limits": {
     "hours": 8,

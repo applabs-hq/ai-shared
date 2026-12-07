@@ -172,5 +172,80 @@ test('session context states progress', () => {
   const { env } = setup({ 'state/status.json': { items: [{ id: 'A-01', state: 'parked' }] } });
   const r = runHook('session-context.js', {}, env);
   assert.match(r.stdout, /1 total, 0 passed, 1 parked, 0 open/);
-  assert.match(r.stdout, /Earlier work/);
+  assert.match(r.stdout, /started before/);
+});
+
+test('guard push parsing closes the known gaps', () => {
+  const { env } = setup();
+  const no = c => assert.ok(decide(bash(c), env), `should block: ${c}`);
+  const ok = c => assert.equal(decide(bash(c), env), null, `should allow: ${c}`);
+  no('git push origin main autobuild/t');
+  no('git push origin autobuild/t-old');
+  no('git push -fu origin autobuild/t');
+  no('git push origin "+autobuild/t"');
+  no("git push origin '+autobuild/t'");
+  no('git push --delet origin autobuild/t');
+  no('git push --force-with-lease origin autobuild/t');
+  no('git push origin HEAD');
+  no('bash -c "git push origin main"');
+  no(String.raw`"C:\Program Files\Git\cmd\git.exe" push origin main`);
+  ok('git -C "C:/Users/x/repo" push origin autobuild/t');
+  ok(String.raw`git -C C:\Users\x\repo push -u origin autobuild/t`);
+  ok('git push origin HEAD:refs/heads/autobuild/t');
+  ok('git commit -m "Fix push notification handler"');
+  ok('git stash push -m wip');
+});
+
+test('guard does not mistake code arrows for redirects', () => {
+  const { env } = setup();
+  assert.equal(decide(bash(`node -e "const j=require('./job.json'); console.log(Object.keys(j).map(k=>k))"`), env), null);
+  assert.match(decide(bash('node -e "1" > job.json'), env), /read-only/);
+});
+
+test('guard protects the run\'s own state files and the repo settings', () => {
+  const { jobDir, repo, env } = setup();
+  for (const f of ['state/run.json', 'state/lead-session.json', 'state/.gate.json'])
+    assert.match(decide(edit(path.join(jobDir, f)), env), /read-only/, f);
+  assert.match(decide(bash(`echo '{"deadline":"2000-01-01"}' > ${jobDir}/state/run.json`), env), /read-only/);
+  assert.match(decide(edit(path.join(repo, '.claude', 'settings.local.json')), env), /settings/);
+  assert.match(decide(bash(`rm ${repo}/.claude/settings.local.json`), env), /read-only/);
+  assert.equal(decide(bash('cp appsettings.Development.json /tmp/x.json'), env), null);
+});
+
+test('guard allows restoring acceptance.md from its protected copy, and nothing more', () => {
+  const { env } = setup();
+  assert.equal(decide(bash('cp state/.protected/acceptance.md acceptance.md'), env), null);
+  assert.match(decide(bash('cat state/.protected/acceptance.md; echo hi > acceptance.md'), env), /read-only/);
+});
+
+test('guard understands Git Bash paths and blocks AskUserQuestion', () => {
+  const { repo, env } = setup();
+  const bashPath = repo.split(path.sep).join('/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`);
+  if (process.platform === 'win32') assert.equal(decide(edit(`${bashPath}/lib/a.dart`), env), null);
+  assert.match(decide({ tool_name: 'AskUserQuestion', tool_input: {} }, env), /park/);
+});
+
+test('guard refuses compose files that reach into the host', () => {
+  const { repo, env } = setup();
+  const w = (content, name = 'docker-compose.yml') => decide({ tool_name: 'Write', tool_input: { file_path: path.join(repo, '.autobuild', name), content } }, env);
+  assert.equal(w('services:\n  db:\n    volumes:\n      - ./seed:/seed\n'), null);
+  assert.match(w('services:\n  db:\n    privileged: true\n'), /privileged/);
+  assert.match(w('services:\n  db:\n    volumes:\n      - C:/Users:/host\n'), /mount/);
+  assert.match(w('services:\n  db:\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n', 'compose.yaml'), /Docker socket/);
+});
+
+test('stop hook resets its stall count when the job folder changes', () => {
+  const { jobDir, env } = setup();
+  for (let i = 0; i < 12; i++) runHook('stop-hook.js', {}, env);
+  write(jobDir, 'state/plan.md', `# plan ${Date.now()}`);
+  const after = runHook('stop-hook.js', {}, env);
+  assert.equal(JSON.parse(after.stdout).decision, 'block');
+});
+
+test('stop hook blocks with a message when status.json has an odd shape', () => {
+  const { jobDir, env } = setup();
+  write(jobDir, 'state/status.json', 'null');
+  assert.equal(JSON.parse(runHook('stop-hook.js', {}, env).stdout).decision, 'block');
+  write(jobDir, 'state/status.json', { items: [{ id: 'A-01', state: 'passed', evidence: ['evidence/A-01/a.png'] }] });
+  assert.equal(JSON.parse(runHook('stop-hook.js', {}, env).stdout).decision, 'block');
 });

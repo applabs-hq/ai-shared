@@ -111,3 +111,22 @@ test('broken status json is reported, not treated as done', () => {
   assert.equal(r.done, false);
   assert.match(r.problems[0], /not valid JSON/);
 });
+
+test('a byte-order mark does not hide the first item', () => {
+  const r = evaluate(job({ 'acceptance.md': '\uFEFF' + ACCEPT }));
+  assert.match(r.problems[0], /2 acceptance items are open/);
+});
+
+test('evidence may be a list, but must be files under evidence/', () => {
+  const base = { 'acceptance.md': '### A-01 Starts\n', 'report.md': '# r', 'evidence/A-01/a.png': 'x', 'evidence/final/f.md': 'x', 'spec/s.md': 'x' };
+  const fr = { state: 'done', evidence: 'evidence/final/' };
+  assert.equal(evaluate(job({ ...base, 'state/status.json': status([{ id: 'A-01', state: 'passed', evidence: ['evidence/A-01/a.png'] }], fr) })).done, true);
+  for (const bad of ['spec', 'state', '.', 'evidence/../spec'])
+    assert.equal(evaluate(job({ ...base, 'state/status.json': status([{ id: 'A-01', state: 'passed', evidence: bad }], fr) })).done, false, bad);
+});
+
+test('a status file holding null is treated as empty, not a crash', () => {
+  const r = evaluate(job({ 'acceptance.md': ACCEPT, 'state/status.json': 'null' }));
+  assert.equal(r.done, false);
+  assert.match(r.problems[0], /Open acceptance items/);
+});

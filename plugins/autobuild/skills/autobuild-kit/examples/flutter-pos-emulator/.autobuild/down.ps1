@@ -2,10 +2,11 @@
 . "$PSScriptRoot/lib.ps1"
 . "$PSScriptRoot/config.ps1"
 
-if (Test-Booted) { adb -s $Serial shell am force-stop $Package 2>$null | Out-Null }
+if (Test-Booted) { Test-Adb @('shell', 'am', 'force-stop', $Package) | Out-Null }
 if (Test-Path (Join-Path $StateDir 'emulator.pid')) {
-  adb -s $Serial emu kill 2>$null | Out-Null
+  Test-Adb @('emu', 'kill') | Out-Null
   Start-Sleep -Seconds 3
   Stop-Background 'emulator'
 }
+Exit-MachineLock "emulator-$EmuPort"
 Write-Step 'down'

@@ -23,7 +23,8 @@ function acceptanceIds(jobDir) {
   const text = readText(path.join(jobDir, 'acceptance.md'));
   if (text === null) return null;
   const ids = [];
-  for (const m of text.matchAll(/^###\s+(A-\d+)\b/gm)) ids.push(m[1]);
+  // A byte-order mark (Windows PowerShell 5 writes one) must not hide the first item.
+  for (const m of text.replace(/^﻿/, '').matchAll(/^###\s+(A-\d+)\b/gm)) ids.push(m[1]);
   return ids;
 }
 
@@ -37,11 +38,21 @@ function hasFiles(dir) {
   return false;
 }
 
-function insideJob(jobDir, rel) {
+// Evidence must be files under the job's evidence/ folder: not spec/, not state/.
+function evidenceDir(jobDir, rel) {
+  if (typeof rel !== 'string' || !rel.trim()) return null;
   const full = path.resolve(jobDir, rel);
-  const root = path.resolve(jobDir) + path.sep;
+  const root = path.resolve(jobDir, 'evidence') + path.sep;
   return full.startsWith(root) ? full : null;
 }
+
+// evidence may be one path or a list of paths; every one must hold files.
+function evidenceOk(jobDir, ev) {
+  const list = Array.isArray(ev) ? ev : [ev];
+  return list.length > 0 && list.every(rel => { const dir = evidenceDir(jobDir, rel); return dir && (hasFiles(dir) || isFile(dir)); });
+}
+
+function isFile(p) { try { return fs.statSync(p).isFile(); } catch { return false; } }
 
 function deadline(jobDir) {
   const run = readJson(path.join(jobDir, 'state', 'run.json'));
@@ -79,7 +90,8 @@ function evaluate(jobDir, now = Date.now(), expectedSha = null) {
   if (status.missing) return { done: false, deadlinePassed, problems: [`state/status.json does not exist. ${ids.length} acceptance items are open.`] };
   if (status.error) return { done: false, deadlinePassed, problems: [`state/status.json is not valid JSON (${status.error}). Fix it.`] };
 
-  const items = Array.isArray(status.value.items) ? status.value.items : [];
+  const sv = status.value && typeof status.value === 'object' ? status.value : {};
+  const items = Array.isArray(sv.items) ? sv.items : [];
   const byId = new Map(items.filter(i => i && i.id).map(i => [i.id, i]));
   const parkedText = readText(path.join(jobDir, 'state', 'parked.md')) || '';
 
@@ -88,8 +100,7 @@ function evaluate(jobDir, now = Date.now(), expectedSha = null) {
     const item = byId.get(id);
     if (!item || !FINISHED.has(item.state)) { open.push(`${id} (${item ? item.state || 'no state' : 'no entry'})`); continue; }
     if (NEEDS_EVIDENCE.has(item.state)) {
-      const dir = item.evidence && insideJob(jobDir, item.evidence);
-      if (!dir || !hasFiles(dir)) problems.push(`${id} is marked ${item.state} but has no evidence files. A reviewer must verify it and save evidence under evidence/${id}/.`);
+      if (!evidenceOk(jobDir, item.evidence)) problems.push(`${id} is marked ${item.state} but has no evidence files. A reviewer must verify it and save evidence under evidence/${id}/.`);
     } else if (!parkedText.includes(id)) {
       problems.push(`${id} is marked parked but state/parked.md has no entry naming it.`);
     }
@@ -97,9 +108,9 @@ function evaluate(jobDir, now = Date.now(), expectedSha = null) {
   if (open.length) problems.unshift(`Open acceptance items: ${open.join(', ')}. Each must be passed by a reviewer or parked with a reason.`);
 
   if (!open.length) {
-    const fr = status.value.final_review;
+    const fr = sv.final_review;
     if (!fr || fr.state !== 'done') problems.push('The final end-to-end review has not been recorded (status.json final_review.state must be "done").');
-    else if (!fr.evidence || !insideJob(jobDir, fr.evidence) || !hasFiles(insideJob(jobDir, fr.evidence))) problems.push('The final review has no evidence files.');
+    else if (!evidenceOk(jobDir, fr.evidence)) problems.push('The final review has no evidence files under evidence/.');
   }
   if (!reportExists) problems.push('report.md has not been written.');
 
@@ -129,11 +140,14 @@ function leadSession(jobDir) {
   const c = readJson(claimFile(jobDir));
   return c.value && c.value.session_id ? c.value.session_id : null;
 }
+// The claim file is created exclusively, so two sessions starting together
+// cannot both become the lead.
 function claimLead(jobDir, sessionId) {
   if (!sessionId || leadSession(jobDir)) return false;
   fs.mkdirSync(path.dirname(claimFile(jobDir)), { recursive: true });
-  fs.writeFileSync(claimFile(jobDir), JSON.stringify({ session_id: sessionId, at: new Date().toISOString() }));
+  try { fs.writeFileSync(claimFile(jobDir), JSON.stringify({ session_id: sessionId, at: new Date().toISOString() }), { flag: 'wx' }); }
+  catch { return false; }
   return true;
 }
 
-module.exports = { jobFromContext, leadSession, claimLead, claimFile, evaluate, acceptanceIds, sha256, summary, readJson };
+module.exports = { evidenceDir, jobFromContext, leadSession, claimLead, claimFile, evaluate, acceptanceIds, sha256, summary, readJson };

@@ -8,6 +8,9 @@ Assert-Command 'adb' 'Install the Android SDK platform-tools and put them on PAT
 
 if (-not (Test-Http "$ApiUrl/health")) { Fail "the API at $ApiUrl is not answering. Start the API kit first (its .autobuild/up.ps1)." }
 
+# One kit per emulator: a second checkout's up fails here instead of sharing it.
+if (-not $env:AUTOBUILD_ANDROID_SERIAL) { Enter-MachineLock "emulator-$EmuPort" }
+
 if (-not (Test-Booted)) {
   if ($env:AUTOBUILD_ANDROID_SERIAL) { Fail "device $Serial is not connected and booted. This kit does not start physical devices." }
   Assert-Command 'emulator' 'Put the Android SDK emulator folder on PATH.'

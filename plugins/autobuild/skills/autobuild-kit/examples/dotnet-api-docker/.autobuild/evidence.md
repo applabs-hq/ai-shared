@@ -6,8 +6,8 @@ folder and `selftest.ps1` writes there too.
 | Kind of item | Capture | How |
 |---|---|---|
 | Endpoint behaviour | Request and response as numbered JSON files | `Invoke-RestMethod`, then `ConvertTo-Json -Depth 20`. Replace tokens and passwords with `<redacted>`. |
-| Stored data | Query result as text | `docker compose -f .autobuild/docker-compose.yml -p autobuild-api exec -T sql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Autobuild_Local_1 -d autobuild -W -Q "<query>"` |
-| Email or payment calls | WireMock's matching requests | `POST http://localhost:8089/__admin/requests/find` with `{ "method": "POST", "url": "/v3/mail/send" }` |
+| Stored data | Query result as text | In PowerShell: `. .autobuild/lib.ps1; . .autobuild/config.ps1; Invoke-Sql "<query>" $Database`. It uses the right Docker project and port for any `AUTOBUILD_PORT_OFFSET`. |
+| Email or payment calls | WireMock's matching requests | `POST $WireMockUrl/__admin/requests/find` (default `http://localhost:8089`, plus the port offset) with `{ "method": "POST", "url": "/v3/mail/send" }` |
 | Errors and logs | The relevant lines only | `.autobuild/.state/api.log` |
 | Existing tests | Summary line and any failures | `dotnet test` from the repo root |
 
